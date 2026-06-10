@@ -1,0 +1,102 @@
+# Netlify configuration — Credit Analysis v5
+# Production-grade security headers
+
+[build]
+  publish = "public"
+  functions = "netlify/functions"
+
+[functions]
+  node_bundler = "esbuild"
+  external_node_modules = ["@anthropic-ai/sdk", "stripe", "@upstash/redis"]
+
+# The webhook needs the RAW body to verify signature — disable Netlify's body parsing for it.
+[functions.stripe-webhook]
+  included_files = []
+
+# ==================== SECURITY HEADERS ====================
+[[headers]]
+  for = "/*"
+  [headers.values]
+    # Force HTTPS for 2 years (HSTS preload eligible)
+    Strict-Transport-Security = "max-age=63072000; includeSubDomains; preload"
+    # Prevent clickjacking.
+    # M1 NOTE: Stripe Checkout in this app is a full-page REDIRECT (not an
+    # embedded iframe), so DENY is safe and does NOT break payments. If you ever
+    # switch to Stripe's *embedded* checkout (an iframe on your own page), this
+    # DENY + frame-ancestors 'none' below would block it — relax them then.
+    X-Frame-Options = "DENY"
+    X-Content-Type-Options = "nosniff"
+    Referrer-Policy = "strict-origin-when-cross-origin"
+    Permissions-Policy = "camera=(), microphone=(), geolocation=(), payment=(self \"https://js.stripe.com\"), interest-cohort=()"
+    Content-Security-Policy = "default-src 'self'; script-src 'self' https://js.stripe.com https://cdnjs.cloudflare.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self' https://api.stripe.com; frame-src https://js.stripe.com https://hooks.stripe.com https://checkout.stripe.com; object-src 'none'; base-uri 'self'; form-action 'self' https://checkout.stripe.com; frame-ancestors 'none'; upgrade-insecure-requests"
+    X-XSS-Protection = "0"
+    Cross-Origin-Opener-Policy = "same-origin"
+    Cross-Origin-Resource-Policy = "same-origin"
+    X-Robots-Tag = "noindex, nofollow"
+
+# M5: the for="/*" block above does not reliably cover function responses, so
+# set security headers explicitly for the functions path too. (The functions
+# also set X-Content-Type-Options themselves in code as defense in depth.)
+[[headers]]
+  for = "/.netlify/functions/*"
+  [headers.values]
+    Cache-Control = "no-store, no-cache, must-revalidate"
+    X-Content-Type-Options = "nosniff"
+    Referrer-Policy = "strict-origin-when-cross-origin"
+    X-Frame-Options = "DENY"
+
+# Main HTML — sensitive content, never cache
+[[headers]]
+  for = "/index.html"
+  [headers.values]
+    Cache-Control = "no-store, no-cache, must-revalidate, max-age=0"
+
+[[headers]]
+  for = "/"
+  [headers.values]
+    Cache-Control = "no-store, no-cache, must-revalidate, max-age=0"
+
+# Static fingerprinted assets — cache aggressively
+[[headers]]
+  for = "/assets/*"
+  [headers.values]
+    Cache-Control = "public, max-age=31536000, immutable"
+
+# ==================== REDIRECTS ====================
+# Map friendly /api/* paths to the actual functions. force=false so that if a
+# real function exists at that path it is used; the list is explicit to avoid
+# the catch-all SPA rule below swallowing typos into index.html (C4).
+[[redirects]]
+  from = "/api/create-checkout"
+  to = "/.netlify/functions/create-checkout"
+  status = 200
+
+[[redirects]]
+  from = "/api/verify-payment"
+  to = "/.netlify/functions/verify-payment"
+  status = 200
+
+[[redirects]]
+  from = "/api/analyze"
+  to = "/.netlify/functions/analyze"
+  status = 200
+
+[[redirects]]
+  from = "/api/stripe-webhook"
+  to = "/.netlify/functions/stripe-webhook"
+  status = 200
+
+# Any OTHER /api/* path is a mistake (typo, removed endpoint). Return a JSON 404
+# instead of letting the SPA fallback serve index.html with a 200 — which would
+# make the frontend try to JSON-parse HTML and show a confusing generic error
+# to a user who already paid.
+[[redirects]]
+  from = "/api/*"
+  to = "/api-404.json"
+  status = 404
+
+# SPA fallback for everything else.
+[[redirects]]
+  from = "/*"
+  to = "/index.html"
+  status = 200
